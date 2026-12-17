@@ -140,6 +140,7 @@ export class OfficeModel {
         cwd: e.cwd,
         model: e.model,
         role: e.role,
+        title: e.title,
         host: e.host,
         status: SIGNALS.has(e.kind) ? "thinking" : e.kind,
         lastTs: e.ts,
@@ -160,6 +161,7 @@ export class OfficeModel {
     if (e.cwd) w.cwd = e.cwd;
     if (e.model) w.model = e.model;
     if (e.role) w.role = e.role;
+    if (e.title) w.title = e.title;
     if (e.host) w.host = e.host;
     w.lastTs = e.ts;
     if (e.kind === "status") w.mood = moodOf(e) || undefined;

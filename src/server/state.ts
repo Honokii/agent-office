@@ -443,6 +443,7 @@ export class OfficeState {
     if (e.cwd) s.cwd = e.cwd;
     if (e.model) s.model = e.model;
     if (e.role) s.role = e.role;
+    if (e.title) s.title = e.title;
   }
 
   private fold(w: Worker, e: RawEvent, now: number): void {
@@ -506,6 +507,7 @@ export class OfficeState {
     if (s.cwd) b.cwd = s.cwd;
     if (s.model) b.model = s.model;
     if (s.role) b.role = s.role;
+    if (s.title) b.title = s.title;
     return b;
   }
 
@@ -561,6 +563,8 @@ export class OfficeState {
     }
     const role = clean(raw.role, 48);
     if (role) e.role = role;
+    const title = scrub(clean(raw.title, 120));
+    if (title) e.title = title;
     if (raw.kind === "session_start") {
       const replaces = clean(raw.replaces, ID_MAX);
       if (replaces && replaces !== workerId) e.replaces = replaces;

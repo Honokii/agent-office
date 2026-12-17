@@ -1082,6 +1082,16 @@ body.feed-closed .feed-tab {
   color: var(--fg-2);
 }
 
+/* Long values that should wrap (the thread name), up to three lines. */
+.ins-meta dd.wrap {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+}
+
 .ins-stats {
   display: grid;
   grid-template-columns: repeat(3, 1fr);

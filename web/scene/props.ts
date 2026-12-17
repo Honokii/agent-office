@@ -18,7 +18,9 @@ import { DESK_W, SEAT_W } from "./layout.ts";
 
 export type Screen =
   | "off" | "idle" | "thinking" | "read" | "edit" | "bash" | "search" | "web" | "agent"
-  | "todo" | "mcp" | "reply" | "waiting" | "error" | "fail" | "pass" | "other" | "boot";
+  | "todo" | "mcp" | "reply" | "waiting" | "error" | "fail" | "pass" | "other" | "boot"
+  /** finished, and the human already saw it: dozing */
+  | "zzz";
 
 type G = CanvasRenderingContext2D;
 const r = (g: G, x: number, y: number, w: number, h: number, c: string) => {
@@ -174,6 +176,7 @@ export function screenGlow(s: Screen, agent: AgentKind): string | null {
     case "pass": return C.green4;
     case "waiting": return (BRAND_ART[agent] ?? BRAND_ART.claude).ink;
     case "idle": return C.blue3;
+    case "zzz": return C.blue2;
     default: return C.blue4;
   }
 }
@@ -331,6 +334,27 @@ export function drawScreen(g: G, x: number, y: number, w: number, h: number, s: 
       R(9, 8, 2, 2, C.white);
       return;
     }
+    case "zzz": {
+      R(0, 0, w, h, C.ink2);
+      // a pixel Z: top bar, diagonal, bottom bar
+      const z = (dx: number, dy: number, s: number, c: string) => {
+        R(dx, dy, s, 1, c);
+        for (let i = 1; i < s - 1; i++) R(dx + s - 1 - i, dy + i, 1, 1, c);
+        R(dx, dy + s - 1, s, 1, c);
+      };
+      const ink = mix(brand, C.white, 0.35);
+      if (w < 12) {
+        // intern laptop: one Z that bobs
+        z(2, Math.floor(t / 700 + seed) % 2, 3, ink);
+        return;
+      }
+      // three Zs rising, small to big, appearing one by one
+      const n = Math.floor(t / 550 + seed) % 4;
+      const bob = Math.floor(t / 900 + seed) % 2;
+      const zs: [number, number, number][] = [[3, 6, 3], [8, 3, 4], [14, 0, 5]];
+      zs.forEach(([dx, dy, s], i) => { if (i < n) z(dx, dy + bob, s, i === n - 1 ? C.white : ink); });
+      return;
+    }
     case "error":
     case "fail": {
       const blink = Math.floor(t / 180) % 2;
@@ -429,12 +453,18 @@ export function trinketsFor(seed: number): [Trinket, Trinket] {
   return ["mug", others[Math.floor(rr() * others.length)]];
 }
 
+const MUGS = [C.white, C.terra3, C.blue4, C.gold2, C.green3, C.pink];
+/** A worker's mug colour (their desk mug is drawn with their seed). */
+export function mugColour(seed: number): string {
+  return MUGS[Math.floor(rng(seed)() * MUGS.length)];
+}
+
 export function trinket(g: G, kind: Trinket, x: number, y: number, seed: number, t: number) {
   // (x, y) = bottom-left anchor on the desk surface
   const rr = rng(seed);
   switch (kind) {
     case "mug": {
-      const c = [C.white, C.terra3, C.blue4, C.gold2, C.green3, C.pink][Math.floor(rr() * 6)];
+      const c = MUGS[Math.floor(rr() * MUGS.length)];
       r(g, x, y - 4, 3, 4, c);
       r(g, x + 3, y - 3, 1, 2, c);
       r(g, x, y - 4, 3, 1, C.wood1);

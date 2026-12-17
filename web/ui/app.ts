@@ -76,7 +76,15 @@ export function mountChrome(root: HTMLElement, scene: OfficeScene): Chrome {
   const model = new OfficeModel();
   const sound = new Sound();
   const toasts = new Toasts();
-  const topbar = createTopbar({ onNeedsYou: nextWaiting });
+  /** The human clicked this worker's "needs you" alert away (the scene remembers it across reloads). */
+  const acked = (id: string): boolean => {
+    try {
+      return !!scene.isAcknowledged?.(id);
+    } catch {
+      return false;
+    }
+  };
+  const topbar = createTopbar({ onNeedsYou: nextWaiting, acked });
   const prefs = readPrefs();
   let selected: string | null = null;
   let crt = !!prefs.crt;
@@ -232,6 +240,12 @@ export function mountChrome(root: HTMLElement, scene: OfficeScene): Chrome {
   }
 
   scene.onSelect((id) => select(id));
+  scene.onAcknowledge?.((id) => {
+    // seen: no "needs you" toast later, and it leaves the waiting count
+    clearTimeout(waitTimers.get(id));
+    waitTimers.delete(id);
+    topbar.update(model, true);
+  });
   setMode(prefs.mode === "ascii" ? "ascii" : "pixel", false);
   setCrt(crt, false);
   setFeed(isPhone() ? false : prefs.feed !== false, false);
@@ -411,7 +425,7 @@ export function mountChrome(root: HTMLElement, scene: OfficeScene): Chrome {
 
   /** Jump to the next worker waiting on its human, cycling from the one selected. */
   function nextWaiting(): void {
-    const waiting = [...model.workers.values()].filter((w) => w.status === "waiting" && !w.parentId).map((w) => w.workerId);
+    const waiting = [...model.workers.values()].filter((w) => w.status === "waiting" && !w.parentId && !acked(w.workerId)).map((w) => w.workerId);
     if (!waiting.length) return;
     select(waiting[(waiting.indexOf(selected ?? "") + 1) % waiting.length]!, true);
   }
@@ -605,7 +619,7 @@ export function mountChrome(root: HTMLElement, scene: OfficeScene): Chrome {
         waitTimers.set(id, window.setTimeout(() => {
           waitTimers.delete(id);
           const still = model.get(id);
-          if (still?.status === "waiting") toasts.show({ text: `${still.project || project} needs you`, tone: "wait", agent: e.agent, glyph: "wait", key: `wait:${id}`, every: 45_000 });
+          if (still?.status === "waiting" && !acked(id)) toasts.show({ text: `${still.project || project} needs you`, tone: "wait", agent: e.agent, glyph: "wait", key: `wait:${id}`, every: 45_000 });
         }, WAIT_TOAST_MS));
         break;
       }

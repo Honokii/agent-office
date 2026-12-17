@@ -21,6 +21,13 @@ export interface OfficeScene {
   onSelect(cb: (workerId: string | null) => void): void;
   /** Called when the pointer moves onto a worker (or off one: null), so the chrome can get ready for a click. */
   onHover?(cb: (workerId: string | null) => void): void;
+  /**
+   * Called when a click acknowledges a worker's "needs you" alert (after onSelect). The worker
+   * is still waiting on its human, but should no longer count as alerting.
+   */
+  onAcknowledge?(cb: (workerId: string) => void): void;
+  /** Is this worker waiting on its human with the alert already acknowledged (survives reloads)? */
+  isAcknowledged?(workerId: string): boolean;
   /** Highlight a worker (from the feed or inspector), null clears. */
   select(workerId: string | null): void;
   /** Pan/zoom the camera so this worker is centred. */

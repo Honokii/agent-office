@@ -76,6 +76,8 @@ export interface OfficeEvent {
   /** Full cwd, shown only in the inspector. */
   cwd?: string;
   model?: string;
+  /** The session's title (the chat/thread name its app shows), when the transcript records one. */
+  title?: string;
   kind: EventKind;
   tool?: string;
   category?: ToolCategory;
@@ -133,6 +135,8 @@ export interface WorkerState {
   cwd?: string;
   model?: string;
   role?: string;
+  /** The session's title (chat/thread name), when known. */
+  title?: string;
   /** Last event kind and its tool, so a fresh client can pose the sprite. */
   status: EventKind;
   tool?: string;

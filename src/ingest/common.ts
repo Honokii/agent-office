@@ -31,6 +31,8 @@ export interface WorkerCtx {
   cwd?: string;
   model?: string;
   role?: string;
+  /** The session's title (chat/thread name), rides on every event once seen. */
+  title?: string;
   /** A session_start / subagent_start has gone out and no end since. */
   announced: boolean;
   lastKind?: EventKind;
@@ -82,6 +84,7 @@ function base(ctx: WorkerCtx, kind: EventKind, ts: string): RawEvent {
   if (ctx.cwd) e.cwd = ctx.cwd;
   if (ctx.model) e.model = ctx.model;
   if (ctx.role) e.role = ctx.role;
+  if (ctx.title) e.title = ctx.title;
   return e;
 }
 

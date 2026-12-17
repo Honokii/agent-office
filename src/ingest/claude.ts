@@ -58,6 +58,13 @@ export function createClaudeState(f: ClaudeFile): ClaudeState {
 export function parseClaudeLine(state: ClaudeState, line: string): RawEvent[] {
   const o = parseJson(line);
   if (!o) return [];
+  // The thread name the app shows (Claude Code's /rename, or a host app's chat title). It is
+  // rewritten as it changes; the latest wins and rides on the worker's next event.
+  if (o.type === "custom-title" || o.type === "ai-title") {
+    const t = typeof o.customTitle === "string" ? o.customTitle : typeof o.aiTitle === "string" ? o.aiTitle : "";
+    if (t.trim() && !state.subagent) state.main.title = t.trim();
+    return [];
+  }
   let ctx = state.main;
   if (o.isSidechain === true && !state.subagent) ctx = sidechain(state, o);
   if (typeof o.cwd === "string" && o.cwd) {

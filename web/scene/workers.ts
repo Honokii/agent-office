@@ -14,10 +14,11 @@ import {
   Layout, WALL_H, CORRIDOR_Y, DESK_W, SEAT_W, LAPTOP_DX, RUG_TOP,
   benchDX, deskTop, routeFromSeat, routeToSeat, type Block, type Pt, type Seat,
 } from "./layout.ts";
-import { lookFor, silhouette, sprite, SPRITE_FOOT, SPRITE_W, type Dir, type Look, type Pose } from "./sprites.ts";
+import { IDLE_FRAME, lookFor, silhouette, sprite, SPRITE_FOOT, SPRITE_W, type Dir, type Look, type Pose } from "./sprites.ts";
 import * as P from "./props.ts";
 import { podArt, podProps, SHOUT_MS, type Board } from "./room.ts";
 import { Fx } from "./fx.ts";
+import { isAcked, rememberAck } from "./acks.ts";
 import { bitmap, clamp, easeInOutCubic, easeOutCubic, hash, splitMood, type Bitmap } from "./util.ts";
 
 export type { Board };
@@ -59,6 +60,10 @@ export interface Worker {
   summaryAt: number;
   pending: { act: Act; summary?: string; at: number } | null;
   needsHuman: boolean;
+  /** the human clicked the "!" away: still waiting, but no longer alerting */
+  acked?: boolean;
+  /** timestamp of the event that started the current waiting state (its acknowledgement key) */
+  waitTs?: string;
   show: Show | null;
   /** the agent's own words for a flip it asked for through MCP */
   flipReason: string;
@@ -91,6 +96,26 @@ export interface Worker {
 
 const MIN_SHOW = 650;
 const SLEEP_AFTER = 40_000;
+/** Idle loop: half a breath, and the length of one beat slot (plus up to 6 x 700 ms by seed). */
+const IDLE_BREATH = 1600;
+const IDLE_SLOT = 7000;
+
+/**
+ * Sprite frame for a seated idle worker at seed-shifted time `t`. Time is cut
+ * into slots of 7-11 s (length by seed); each slot opens with one beat picked
+ * by hashing the slot index with the seed (glance left/right, stretch, sip, or
+ * nothing), then the worker just breathes until the next slot.
+ */
+function idleFrame(seed: number, t: number): number {
+  const slot = IDLE_SLOT + (seed % 7) * 700;
+  const k = Math.floor(t / slot);
+  const ph = t - k * slot;
+  const beat = (Math.imul((k ^ seed) | 0, 0x9e3779b1) >>> 0) % 6;
+  if (beat <= 1 && ph < 1800) return ph < 900 ? IDLE_FRAME.lookL : IDLE_FRAME.lookR;
+  if (beat === 2 && ph < 1900) return ph < 300 || ph >= 1600 ? IDLE_FRAME.stretchDown : IDLE_FRAME.stretchUp;
+  if (beat === 3 && ph < 1600) return IDLE_FRAME.sip;
+  return Math.floor(t / IDLE_BREATH) & 1 ? IDLE_FRAME.breatheIn : IDLE_FRAME.breatheOut;
+}
 const FLIP_DUR = 6400;
 /** How far toward the camera a flipped desk lands, art px. */
 const FLIP_OUT = 24;
@@ -175,6 +200,30 @@ export class Crew {
     this.board.shouts = [];
   }
 
+  /**
+   * The human saw this worker's "!": drop the alert and let it sit back down. It stays
+   * waiting (act "waiting"); a new waiting event raises the alert again. Returns whether
+   * anything changed. Remembered across reloads (see acks.ts).
+   */
+  acknowledge(id: string): boolean {
+    const w = this.workers.get(id);
+    if (!w || w.leaving || w.act !== "waiting" || !w.needsHuman) return false;
+    w.needsHuman = false;
+    w.acked = true;
+    rememberAck(w.id, w.waitTs);
+    // the idle loop (and the drift to sleep) starts from the dismissal, not from when the wait began
+    w.actSince = this.now();
+    const h = this.headPos(w);
+    this.fx.stars(h.x + 8, h.y - 6, brandInk(w.agent));
+    return true;
+  }
+
+  /** Waiting on the human, but the human already acknowledged it. */
+  isAcknowledged(id: string): boolean {
+    const w = this.workers.get(id);
+    return !!w && w.act === "waiting" && !!w.acked;
+  }
+
   load(s: Snapshot) {
     this.clear();
     const now = this.now();
@@ -185,8 +234,13 @@ export class Crew {
       w.act = statusAct(ws);
       w.summary = ws.summary ?? "";
       w.summaryAt = now - 10_000;
-      w.needsHuman = ws.status === "waiting";
-      if (w.act === "waiting") w.stand = 1;
+      if (ws.status === "waiting") {
+        w.waitTs = ws.lastTs;
+        // acknowledged before a reload: keep the hand down
+        w.acked = isAcked(w.id, ws.lastTs);
+        w.needsHuman = !w.acked;
+      } else w.needsHuman = false;
+      if (w.act === "waiting" && w.needsHuman) w.stand = 1;
       if (ws.mood) {
         const m = splitMood(ws.mood);
         const text = m.text || (ws.status === "status" ? ws.summary ?? "" : "");
@@ -356,6 +410,8 @@ export class Crew {
         break;
       case "waiting":
         w.needsHuman = true;
+        w.acked = false;
+        w.waitTs = e.ts;
         this.setAct(w, "waiting", e.summary || "needs you", now, true);
         break;
       case "idle":
@@ -498,6 +554,7 @@ export class Crew {
   private commitAct(w: Worker, act: Act, summary: string | undefined, now: number) {
     if (w.act === "thinking" && act !== "thinking" && act !== "idle" && act !== "waiting" && now - w.actSince > 500) w.bulbAt = now;
     if (act !== "waiting" && act !== "idle") w.needsHuman = false;
+    if (act !== "waiting") w.acked = false;
     if (w.act !== act) w.actSince = now;
     w.act = act;
     w.pending = null;
@@ -588,7 +645,7 @@ export class Crew {
         });
       }
       if (w.walking) this.step(w, s);
-      const standing = w.walking || !w.seated || w.act === "waiting" || (w.show && w.show.kind !== "alarm" && this.showStanding(w, now));
+      const standing = w.walking || !w.seated || (w.act === "waiting" && w.needsHuman) || (w.show && w.show.kind !== "alarm" && this.showStanding(w, now));
       w.stand = clamp(w.stand + (standing ? 1 : -1) * s * 6, 0, 1);
       if (!w.walking && w.seated) {
         w.x = w.seat.x;
@@ -661,9 +718,12 @@ export class Crew {
         if (w.seated && Math.random() < 0.3) this.fx.key(w.seat.deskX + 18, w.seat.deskY + 4, C.green4);
         w.nextFx = now + 300;
         return;
+      case "waiting":
+        if (w.needsHuman) { w.nextFx = now + 400; return; }
+      // falls through: a dismissed finished turn idles like "idle"
       case "idle": {
         const mug = w.seat.kind === "main" ? w.seat.deskX + 3 : w.seat.x + 6;
-        this.fx.steam(mug, w.seat.deskY - 4);
+        if (!this.sipping(w, now)) this.fx.steam(mug, w.seat.deskY - 4);
         if (now - w.actSince > SLEEP_AFTER && w.seated) this.fx.zzz(w.x + 4, w.y - 24);
         w.nextFx = now + (now - w.actSince > SLEEP_AFTER ? 1100 : 380);
         return;
@@ -711,6 +771,8 @@ export class Crew {
     if (w.show?.kind === "alarm") return "error";
     switch (w.act) {
       case "idle": return "idle";
+      // the human dismissed the "!": the screen dozes instead of flashing it
+      case "waiting": return w.needsHuman ? "waiting" : "zzz";
       case "thinking": return "thinking";
       case "error": return "error";
       default: return w.act;
@@ -740,7 +802,7 @@ export class Crew {
         return { pose: "point", dir: sh.side < 0 ? "left" : "right", frame: 0 };
       }
     }
-    if (w.act === "waiting" && w.stand > 0.5) return { pose: "raise", dir: "down", frame: Math.floor(now / 380) & 1 };
+    if (w.act === "waiting" && w.needsHuman && w.stand > 0.5) return { pose: "raise", dir: "down", frame: Math.floor(now / 380) & 1 };
     if (!w.seated) return { pose: "stand", dir: "up", frame: 0 };
     if (w.stand > 0.5) return { pose: "stand", dir: "down", frame: 0 };
     switch (w.act) {
@@ -748,15 +810,32 @@ export class Crew {
       case "bash": case "reply": case "other": return { pose: "type", dir: "up", frame: Math.floor(now / 150 + w.seed) % 3 };
       case "search": case "agent": case "todo": case "mcp": return { pose: "type", dir: "up", frame: Math.floor(now / 260 + w.seed) % 3 };
       case "thinking": return { pose: "think", dir: "up", frame: Math.floor(now / 700 + w.seed) & 1 };
-      case "idle": return { pose: now - w.actSince > SLEEP_AFTER ? "sleep" : "lean", dir: "up", frame: 0 };
+      case "idle": return this.idlePose(w, now);
+      // a finished turn whose alert was dismissed: nothing to do, so idle too
+      case "waiting": return w.needsHuman ? { pose: "sit", dir: "up", frame: 0 } : this.idlePose(w, now);
       default: return { pose: "sit", dir: "up", frame: 0 };
     }
+  }
+
+  /** Seated and doing nothing: breathe, with the odd glance, stretch or sip; doze off after SLEEP_AFTER. */
+  private idlePose(w: Worker, now: number): { pose: Pose; dir: Dir; frame: number } {
+    // offset by seed so neighbours don't breathe or stretch in step
+    const t = now + (w.seed % 100_000) * 137;
+    if (now - w.actSince > SLEEP_AFTER) return { pose: "sleep", dir: "up", frame: Math.floor(t / 2200) & 1 };
+    return { pose: "idle", dir: "up", frame: idleFrame(w.seed, t) };
+  }
+
+  /** True while the worker has their desk mug in hand (the desk copy is hidden). */
+  private sipping(w: Worker, now: number): boolean {
+    if (!(w.act === "idle" || (w.act === "waiting" && !w.needsHuman))) return false;
+    const p = this.pose(w, now);
+    return p.pose === "idle" && p.frame === IDLE_FRAME.sip;
   }
 
   /** Where the worker's head is (world), for labels and bubbles. */
   headPos(w: Worker): Pt {
     const pose = this.pose(w, this.now());
-    const seated = pose.pose === "sit" || pose.pose === "type" || pose.pose === "think" || pose.pose === "lean" || pose.pose === "sleep";
+    const seated = pose.pose === "sit" || pose.pose === "type" || pose.pose === "think" || pose.pose === "lean" || pose.pose === "sleep" || pose.pose === "idle";
     const top = (seated ? 6 : 3) + (w.intern ? 2 : 0);
     return { x: Math.round(w.x), y: Math.round(w.y) - SPRITE_FOOT + top };
   }
@@ -875,7 +954,7 @@ export class Crew {
     const typing = !!occ && seated && (occ.act === "edit" || occ.act === "bash" || occ.act === "other" || occ.act === "reply");
     P.keyboard(g, x + 9, y + 5, key, typing, now, occ?.seed ?? 0);
     if (occ && !occ.leaving) {
-      P.trinket(g, occ.trinkets[0], x + 2, y + 8, occ.seed, now);
+      if (!(seated && this.sipping(occ, now))) P.trinket(g, occ.trinkets[0], x + 2, y + 8, occ.seed, now);
       P.trinket(g, occ.trinkets[1], x + 30, y + 8, occ.seed + 1, now);
       if (occ.stickies) P.stickies(g, mx, my, occ.stickies);
       if (occ.act === "read" && seated) {

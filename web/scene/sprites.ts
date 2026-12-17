@@ -8,11 +8,12 @@
  */
 import type { AgentKind } from "../../src/shared/events.ts";
 import { BRAND_ART, C, HAIRS, SKINS, mix } from "./palette.ts";
+import { mugColour } from "./props.ts";
 import { bitmap, hash, pick, rng, type Bitmap } from "./util.ts";
 
 export type Dir = "down" | "up" | "left" | "right";
 export type Pose =
-  | "stand" | "walk" | "sit" | "type" | "lean" | "sleep" | "think"
+  | "stand" | "walk" | "sit" | "type" | "lean" | "sleep" | "think" | "idle"
   | "raise" | "cheer" | "grab" | "flip" | "point" | "carry";
 
 export interface Look {
@@ -24,6 +25,8 @@ export interface Look {
   acc: Accessory;
   pants: string;
   shoes: string;
+  /** Same colour as the mug on their desk, for the idle sip. */
+  mug: string;
   key: string;
 }
 
@@ -36,22 +39,24 @@ const PANTS = [C.blue2, C.slate1, C.wood2, C.ink3, C.blue3, C.slate2];
 const SHOES = [C.white, C.ink2, C.wood3, C.slate4, C.white, C.red2];
 
 export function lookFor(workerId: string, agent: AgentKind, intern: boolean): Look {
-  const r = rng(hash(workerId));
+  const seed = hash(workerId);
+  const r = rng(seed);
   const skin = Math.floor(r() * SKINS.length);
   const hair = Math.floor(r() * HAIRS.length);
   const style = pick(STYLES, Math.floor(r() * 1000));
   const acc = pick(ACCS, Math.floor(r() * 1000));
   const pants = pick(PANTS, Math.floor(r() * 1000));
   const shoes = pick(SHOES, Math.floor(r() * 1000));
-  const key = `${agent}${intern ? "i" : ""}-${skin}-${hair}-${style}-${acc}-${pants}-${shoes}`;
-  return { agent, intern, skin, hair, style, acc, pants, shoes, key };
+  const mug = mugColour(seed);
+  const key = `${agent}${intern ? "i" : ""}-${skin}-${hair}-${style}-${acc}-${pants}-${shoes}-${mug}`;
+  return { agent, intern, skin, hair, style, acc, pants, shoes, mug, key };
 }
 
 /* ------------------------------------------------------------------ parts */
 // Symbols: s skin, S skin shadow, c blush, e eye, m mouth, h/H/j hair base,
 // highlight, shadow, o/O/p outfit base/shadow/highlight, l logo, w white,
 // n/N pants, b shoes, a/A accessory, g glasses, y lanyard, k ink,
-// u/v outfit accents (Gemini's blue-to-pink sweater).
+// u/v outfit accents (Gemini's blue-to-pink sweater), q/Q mug and its shade.
 
 const HEAD: Record<"down" | "up" | "side", string[]> = {
   down: [
@@ -765,6 +770,17 @@ const TALL: ArmSet = {
     "..oo........oo..",
     "...o........o...",
   ],
+  // seated sip, seen from behind: left hand brings the mug up beside the head
+  sip: [
+    "", "", "", "", "", "", "",
+    ".qq.............",
+    ".qQ.............",
+    "..ss............",
+    ".oOo........o...",
+    ".oo.........oo..",
+    "............Oo..",
+    "............O...",
+  ],
   cheer1: [
     "", "", "", "", "",
     ".ss..........ss.",
@@ -951,6 +967,7 @@ function colours(look: Look): Record<string, string> {
     g: C.ink2, k: C.ink,
     y: C.gold2, d: ba.main,
     u: ba.light, v: ba.dark,
+    q: look.mug, Q: mix(look.mug, C.ink, 0.3),
   };
   if (look.agent === "gemini") { out.u = C.gmBlue; out.v = mix(C.gmPink, C.gm3, 0.35); }
   if (look.agent === "commandcode") {
@@ -1013,7 +1030,9 @@ function specFor(pose: Pose, dir: Dir, frame: number): Spec {
     case "type": return { dir: "up", legs: null, arms: frame % 3 === 0 ? "typeA" : frame % 3 === 1 ? "sit" : "typeB", bob: 0, headDy: frame % 3 === 1 ? 1 : 0, sit: true };
     case "think": return { dir: "up", legs: null, arms: "sit", bob: 0, headDx: frame & 1 ? 1 : 0, sit: true };
     case "lean": return { dir: "up", legs: null, arms: "lean", bob: 1, sit: true };
-    case "sleep": return { dir: "up", legs: null, arms: "sit", bob: 1, headDx: 1, headDy: 2, sit: true };
+    // slow breath: the slumped body sinks a pixel on the out-breath
+    case "sleep": return { dir: "up", legs: null, arms: "sit", bob: frame & 1 ? 2 : 1, headDx: 1, headDy: 2, sit: true };
+    case "idle": return idleSpec(frame);
     case "raise": return { dir: "down", legs: "stand", arms: frame & 1 ? "raise1" : "raise0", bob: 0 };
     case "cheer": return { dir: "down", legs: "stand", arms: frame & 1 ? "cheer1" : "cheer0", bob: frame & 1 ? 0 : -1 };
     case "grab": return { dir: "up", legs: "stand", arms: "grab", bob: 1 };
@@ -1021,6 +1040,24 @@ function specFor(pose: Pose, dir: Dir, frame: number): Spec {
     case "point": return { dir: dir === "left" ? "left" : "right", legs: "stand", arms: "point", bob: 0 };
     default: return { dir, legs: "stand", arms: "stand", bob: 0 };
   }
+}
+
+/**
+ * Seated idle frames (see Crew.idleFrame): 0/1 breathe out/in while leaning
+ * back, 2/3 glance left/right, 4/5 stretch (arms up / coming down), 6 sip.
+ */
+export const IDLE_FRAME = { breatheOut: 0, breatheIn: 1, lookL: 2, lookR: 3, stretchUp: 4, stretchDown: 5, sip: 6 } as const;
+const IDLE_SPECS: Spec[] = [
+  { dir: "up", legs: null, arms: "lean", bob: 1, sit: true },
+  { dir: "up", legs: null, arms: "lean", bob: 0, sit: true },
+  { dir: "up", legs: null, arms: "lean", bob: 1, headDx: -1, sit: true },
+  { dir: "up", legs: null, arms: "lean", bob: 1, headDx: 1, sit: true },
+  { dir: "up", legs: null, arms: "cheer0", bob: 0, sit: true },
+  { dir: "up", legs: null, arms: "cheer1", bob: 1, sit: true },
+  { dir: "up", legs: null, arms: "sip", bob: 1, headDy: -1, sit: true },
+];
+function idleSpec(frame: number): Spec {
+  return IDLE_SPECS[frame] ?? IDLE_SPECS[0];
 }
 
 const SIT_DROP = 3;
@@ -1074,7 +1111,7 @@ function compose(look: Look, pose: Pose, dir: Dir, frame: number): Bitmap {
     const a = ACC[look.acc][hv];
     if (a.length) stamp(grid, a, 0 + hdy, map, hdx, flip);
   }
-  if (sp.arms === "lean") stamp(grid, LEAN_HEAD_ARMS, HEAD_Y + 4 + hdy, map, 0, flip);
+  if (sp.arms === "lean") stamp(grid, LEAN_HEAD_ARMS, HEAD_Y + 4 + hdy, map, hdx, flip);
   return rasterize(grid);
 }
 

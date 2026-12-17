@@ -88,6 +88,8 @@ export function createInspector(opts: { onClose(): void; onFocus(workerId: strin
       if (!v) continue;
       const dd = h("dd", { text: v });
       if (title) dd.title = title;
+      // a thread name reads better whole: it wraps instead of cutting off
+      if (k === "thread") dd.classList.add("wrap");
       metaList.append(h("div", null, h("dt", { text: k }), dd));
     }
   }
@@ -118,6 +120,7 @@ export function createInspector(opts: { onClose(): void; onFocus(workerId: strin
       setText(moodEl, w.mood);
     } else moodEl.hidden = true;
     meta([
+      ["thread", w.parentId ? undefined : w.title, w.title],
       ["project", w.parentId ? w.project : undefined],
       ["host", remote ? hostLabel(remote) : undefined],
       ["model", w.model],

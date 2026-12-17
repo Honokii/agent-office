@@ -30,7 +30,7 @@ export interface Topbar {
   update(model: OfficeModel, animate: boolean): void;
 }
 
-export function createTopbar(opts: { onNeedsYou?: () => void } = {}): Topbar {
+export function createTopbar(opts: { onNeedsYou?: () => void; acked?: (workerId: string) => boolean } = {}): Topbar {
   const liveText = h("span", { class: "pill-text", text: "live" });
   const pill = h("span", { class: "pill pill-live", attrs: { role: "status" } }, h("span", { class: "pill-dot" }), liveText);
 
@@ -201,7 +201,8 @@ export function createTopbar(opts: { onNeedsYou?: () => void } = {}): Topbar {
       lastFlips = model.flips;
       stats.flips.el.classList.toggle("has-flips", model.flips > 0);
       let waiting = 0;
-      for (const w of model.workers.values()) if (w.status === "waiting" && !w.parentId) waiting++;
+      // an alert the human already clicked away doesn't count
+      for (const w of model.workers.values()) if (w.status === "waiting" && !w.parentId && !opts.acked?.(w.workerId)) waiting++;
       needsTicker.set(waiting, animate);
       needs.hidden = needsSep.hidden = waiting === 0;
       needs.setAttribute("aria-label", `${waiting} need${waiting === 1 ? "s" : ""} you: show`);

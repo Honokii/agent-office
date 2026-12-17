@@ -16,6 +16,7 @@ import { brandInk, TP_MS, type Crew, type Worker } from "./workers.ts";
 import { clamp } from "./util.ts";
 import { DESK_W, LAPTOP_DX, SEAT_W, benchDX, deskTop } from "./layout.ts";
 import { podInk } from "./room.ts";
+import { IDLE_FRAME } from "./sprites.ts";
 import type { Screen } from "./props.ts";
 
 type Rows = string[];
@@ -30,6 +31,8 @@ const SMALL: Record<string, Rows> = {
   think: [" o?", "/#\\", "[_]"],
   sleep: [" oz", "/#\\", "[_]"],
   lean: ["\\o/", " # ", "[_]"],
+  stretch: ["|o|", " # ", "[_]"],
+  sip: ["uo ", "/#\\", "[_]"],
   raise0: ["\\o ", " #\\", "/ \\"],
   raise1: [" o/", "/# ", "/ \\"],
   cheer0: ["\\o/", " # ", "/ \\"],
@@ -53,6 +56,8 @@ const LARGE: Record<string, Rows> = {
   think: [" .-.?", " (_) ", "/[#]\\", " [_] "],
   sleep: [" .-.z", " (_) ", "/[#]\\", " [_] "],
   lean: ["\\.-./", " (_) ", " [#] ", " [_] "],
+  stretch: ["|.-.|", " (_) ", " [#] ", " [_] "],
+  sip: ["u.-. ", "\\(_) ", " [#]\\", " [_] "],
   raise0: ["\\.-. ", " (_) ", " [#]\\", " / \\ "],
   raise1: [" .-./", " (_) ", "/[#] ", " / \\ "],
   cheer0: ["\\.-./", " (_) ", " [#] ", " / \\ "],
@@ -76,6 +81,8 @@ const XL: Record<string, Rows> = {
   think: ["  .-. ?", " (   ) ", " _\\_/_ ", "/|###|\\", " |###| ", " [___] "],
   sleep: ["  .-. z", " (   ) ", " _\\_/_ ", "/|###|\\", " |###| ", " [___] "],
   lean: ["\\ .-. /", " (   ) ", "  \\_/  ", " |###| ", " |###| ", " [___] "],
+  stretch: ["| .-. |", "|(   )|", "  \\_/  ", " |###| ", " |###| ", " [___] "],
+  sip: ["u .-.  ", "\\(   ) ", " _\\_/_ ", " |###|\\", " |###| ", " [___] "],
   raise0: ["\\ .-.  ", " (   ) ", " _\\_/_ ", " |###|\\", "  | |  ", " _| |_ "],
   raise1: ["  .-. /", " (   ) ", " _\\_/_ ", "/|###| ", "  | |  ", " _| |_ "],
   cheer0: ["\\ .-. /", " (   ) ", "  \\_/  ", " |###| ", "  | |  ", " _| |_ "],
@@ -104,6 +111,8 @@ function poseKey(crew: Crew, w: Worker, now: number): string {
     case "cheer": return `cheer${frame & 1}`;
     case "walk": return `walk${frame & 1}`;
     case "point": return dir === "left" ? "pointL" : "pointR";
+    // seated idle loop: lean back, stretch up, or sip (see IDLE_FRAME)
+    case "idle": return frame === IDLE_FRAME.sip ? "sip" : frame === IDLE_FRAME.stretchUp || frame === IDLE_FRAME.stretchDown ? "stretch" : "lean";
     default: return pose;
   }
 }
@@ -158,7 +167,7 @@ function screenColor(scr: Screen, agentInk: string): string {
   switch (scr) {
     case "off": return C.slate2;
     case "boot": return C.slate4;
-    case "idle": return C.slate3;
+    case "idle": case "zzz": return C.slate3;
     case "thinking": return C.plum3;
     case "edit": return C.blue5;
     case "bash": return C.green4;

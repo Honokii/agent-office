@@ -88,6 +88,7 @@ export function create(mount: HTMLElement): OfficeSceneExtras {
   let weather: "clear" | "rain" | null = null;
   let selectCb: ((id: string | null) => void) | null = null;
   let hoverCb: ((id: string | null) => void) | null = null;
+  let ackCb: ((id: string) => void) | null = null;
   let labelBoxes: { x: number; y: number; w: number; h: number; id?: string }[] = [];
 
   // world buffers: the pixel office, and the clean one ASCII mode samples
@@ -758,7 +759,10 @@ export function create(mount: HTMLElement): OfficeSceneExtras {
         } else {
           const id = pickAt(p.x, p.y);
           crew.selected = id;
+          // clicking a worker with its hand up says "seen": the alert drops and it sits down
+          const acked = !!id && crew.acknowledge(id);
           selectCb?.(id);
+          if (acked) ackCb?.(id);
           lastTap = { x: p.x, y: p.y, t };
         }
       }
@@ -818,6 +822,12 @@ export function create(mount: HTMLElement): OfficeSceneExtras {
     },
     onHover(cb) {
       hoverCb = cb;
+    },
+    onAcknowledge(cb) {
+      ackCb = cb;
+    },
+    isAcknowledged(id: string) {
+      return crew.isAcknowledged(id);
     },
     select(id: string | null) {
       crew.selected = id && crew.workers.has(id) ? id : null;

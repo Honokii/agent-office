@@ -126,6 +126,19 @@ test("claude: legacy sidechain lines in the parent file become an intern", () =>
   assert.equal(intern[0].role, "general-purpose");
 });
 
+test("claude: the thread title (custom-title lines) rides on the worker's events, latest wins", () => {
+  const st = P.createClaudeState({ sessionId: "s3" });
+  const L = (o) => JSON.stringify({ sessionId: "s3", cwd: "/w", timestamp: "2026-01-15T10:00:00Z", ...o });
+  const evs = [
+    JSON.stringify({ type: "custom-title", customTitle: "first draft of a title...", sessionId: "s3" }),
+    L({ type: "user", message: { content: "fix the login bug" } }),
+    JSON.stringify({ type: "custom-title", customTitle: "Fix Login Bug", sessionId: "s3" }),
+    L({ type: "assistant", message: { id: "a", model: "m", content: [{ type: "text", text: "done" }], stop_reason: "end_turn" } }),
+  ].flatMap((l) => P.parseClaudeLine(st, l));
+  assert.equal(evs[0].title, "first draft of a title...");
+  assert.equal(evs.at(-1).title, "Fix Login Bug");
+});
+
 test("claude: background test runs and denied calls produce no verdict", () => {
   const st = P.createClaudeState({ sessionId: "s2" });
   const L = (o) => JSON.stringify({ sessionId: "s2", cwd: "/w", timestamp: "2026-01-15T10:00:00Z", ...o });
